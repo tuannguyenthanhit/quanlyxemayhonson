@@ -20,6 +20,8 @@ const accountVaultReadSessionMinutes = Math.max(15, Number(process.env.ACCOUNT_V
 const accountVaultWriteSessionMinutes = Math.max(5, Number(process.env.ACCOUNT_VAULT_WRITE_SESSION_MINUTES || 30));
 const sessions = new Map();
 const accountVaultRateLimits = new Map();
+const googleDriveApiKey = String(process.env.GOOGLE_DRIVE_API_KEY || "").trim();
+let driveFolderQuota = { expiresAt: 0, count: 0 };
 const accountVaultKeySource = String(process.env.ACCOUNT_VAULT_KEY || "");
 const accountVaultLegacySources = [
   process.env.ACCOUNT_VAULT_LEGACY_KEY,
@@ -360,12 +362,12 @@ async function writeDb(data, expectedVersion = null) {
   };
 }
 
-function readBody(req) {
+function readBody(req, limit = maxBodyBytes) {
   return new Promise((resolve, reject) => {
     let body = "";
     req.on("data", (chunk) => {
       body += chunk;
-      if (body.length > maxBodyBytes) {
+      if (body.length > limit) {
         const error = new Error("Payload too large");
         error.statusCode = 413;
         reject(error);
@@ -864,7 +866,106 @@ function sendStatic(req, res, filePath, data) {
   res.end(data);
 }
 
+function parseDriveFolderLink(value) {
+  if (typeof value !== "string" || value.length > 2048) return null;
+  try {
+    const url = new URL(value.trim());
+    const id = url.pathname.match(/^\/drive\/(?:u\/\d+\/)?folders\/([\w-]{10,200})\/?$/)?.[1];
+    const resourceKey = url.searchParams.get("resourcekey") || "";
+    if (url.origin !== "https://drive.google.com" || !id || (resourceKey && !/^[\w-]{1,200}$/.test(resourceKey))) return null;
+    return { id, resourceKey };
+  } catch {
+    return null;
+  }
+}
+
+async function listDriveFolderImages({ id, resourceKey }) {
+  const url = new URL("https://www.googleapis.com/drive/v3/files");
+  url.search = new URLSearchParams({
+    q: `'${id}' in parents and trashed = false and mimeType contains 'image/'`,
+    fields: "nextPageToken,files(id,resourceKey)",
+    orderBy: "name_natural",
+    pageSize: "4",
+    supportsAllDrives: "true",
+    includeItemsFromAllDrives: "true"
+  });
+  const headers = { "X-Goog-Api-Key": googleDriveApiKey };
+  if (resourceKey) headers["X-Goog-Drive-Resource-Keys"] = `${id}/${resourceKey}`;
+  const signal = AbortSignal.timeout(7000);
+  const images = new Set();
+  for (let page = 0; page < 5 && images.size < 4; page += 1) {
+    const response = await fetch(url, { headers, signal, redirect: "error" });
+    if (response.status === 404 || response.status === 403) {
+      const error = new Error("Không đọc được thư mục. Kiểm tra quyền chia sẻ và cấu hình Google Drive API.");
+      error.statusCode = 422;
+      throw error;
+    }
+    if (!response.ok) throw new Error("Drive request failed");
+    const { files, nextPageToken } = await response.json();
+    for (const file of files || []) {
+      if (!/^[\w-]{10,200}$/.test(file.id || "")) continue;
+      const link = new URL(`https://drive.google.com/file/d/${file.id}/view`);
+      if (/^[\w-]{1,200}$/.test(file.resourceKey || "")) link.searchParams.set("resourcekey", file.resourceKey);
+      images.add(link.href);
+      if (images.size === 4) break;
+    }
+    if (!nextPageToken) break;
+    url.searchParams.set("pageToken", nextPageToken);
+  }
+  return [...images];
+}
+
 async function handleApi(req, res, urlPath) {
+  if (urlPath === "/api/bike-drive-folder" && req.method === "POST") {
+    try {
+      if (!verifyAccountVaultOrigin(req)) {
+        sendJson(res, 403, { message: "Yêu cầu phải gửi từ website này." });
+        return true;
+      }
+      if (pool) {
+        const session = await currentSession(req);
+        if (!session) {
+          sendJson(res, 401, { message: "Vui lòng đăng nhập lại." });
+          return true;
+        }
+        const db = await readDb();
+        const user = db.users?.find((item) => item.id === session.userId && item.active);
+        if (!user || (user.role !== "admin" && !(Array.isArray(user.permissions) && user.permissions.includes("bike_manage")))) {
+          sendJson(res, 403, { message: "Tài khoản không có quyền cập nhật ảnh xe." });
+          return true;
+        }
+      } else if (process.env.NODE_ENV === "production" ||
+        !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.host || "") ||
+        !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress)) {
+        sendJson(res, 403, { message: "Chức năng này cần phiên đăng nhập trên máy chủ." });
+        return true;
+      }
+      const body = await readBody(req, 4096).catch(() => null);
+      const folder = parseDriveFolderLink(body?.url);
+      if (!folder) {
+        sendJson(res, 400, { message: "Hãy nhập link thư mục Google Drive hợp lệ." });
+        return true;
+      }
+      if (!googleDriveApiKey) {
+        sendJson(res, 503, { message: "Máy chủ chưa cấu hình GOOGLE_DRIVE_API_KEY để đọc thư mục." });
+        return true;
+      }
+      const now = Date.now();
+      if (now >= driveFolderQuota.expiresAt) driveFolderQuota = { expiresAt: now + 60000, count: 0 };
+      if (driveFolderQuota.count >= 30) {
+        sendJson(res, 429, { message: "Đã gửi quá nhiều yêu cầu lấy ảnh. Anh hãy thử lại sau một phút." });
+        return true;
+      }
+      driveFolderQuota.count += 1;
+      const images = await listDriveFolderImages(folder);
+      sendJson(res, 200, { images });
+    } catch (error) {
+      sendJson(res, error.statusCode === 422 ? 422 : 502, {
+        message: error.statusCode === 422 ? error.message : "Chưa lấy được ảnh từ Google Drive. Vui lòng thử lại."
+      });
+    }
+    return true;
+  }
   if (urlPath === "/api/uploads" && req.method === "POST") {
     try {
       if (pool && !(await currentSession(req))) {

@@ -78,3 +78,9 @@ Khi đã cấu hình MySQL, đăng nhập và dữ liệu sẽ dùng chung qua b
 - Nếu dữ liệu đầy đủ đang nằm ở localhost, hãy sao lưu JSON tại localhost, sau đó đăng nhập `saobienhonson.com` trên máy tính và dùng **Cài đặt hệ thống → Nhập JSON lên MySQL** một lần.
 - Website online lấy MySQL làm nguồn dữ liệu chính, tự kiểm tra dữ liệu mới khi quay lại tab và định kỳ mỗi 30 giây.
 - Backend dùng phiên bản dữ liệu để ngăn một thiết bị đang giữ cache cũ ghi đè dữ liệu mới của thiết bị khác.
+
+## Ảnh xe từ thư mục Google Drive
+
+- Bật Google Drive API trong Google Cloud và tạo khóa API giới hạn cho Google Drive API. Thêm biến môi trường `GOOGLE_DRIVE_API_KEY` vào máy chủ Node.js trên Hostinger, sau đó khởi động lại. Không đưa khóa vào Git hay trình duyệt. Khi chạy local, cấu hình biến này trước khi chạy `npm start`.
+- Tạo thư mục riêng chỉ chứa ảnh xe được phép chia sẻ. Đặt quyền **Bất kỳ ai có đường liên kết → Người xem**, rồi dán đường dẫn thư mục vào mục sửa xe.
+- Hệ thống lấy tối đa 4 tệp ảnh trực tiếp trong thư mục theo tên tệp, không lấy ảnh trong thư mục con. Bấm **Lấy ảnh**, rồi **Lưu** sau khi thay ảnh trên Drive để cập nhật danh sách. Link ảnh riêng và ảnh tải lên vẫn được giữ.

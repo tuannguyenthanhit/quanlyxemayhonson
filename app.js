@@ -2180,7 +2180,7 @@ function bikeAvatar(bike) {
   const alt = `Ảnh đại diện ${bike.code}`;
   if (image) {
     const safeImage = escapeHtmlAttribute(image);
-    return `<div class="bike-avatar" tabindex="0"><img src="${safeImage}" alt="${alt}" data-image-original="${encodeURIComponent(image)}" data-image-fallbacks="${encodeURIComponent(JSON.stringify(images.slice(1)))}" onerror="handleManagedImageError(this)"><div class="bike-avatar-zoom"><img src="${safeImage}" alt="${alt} phóng to"></div></div>`;
+    return `<div class="bike-avatar" tabindex="0"><img src="${safeImage}" alt="${alt}" data-image-original="${encodeURIComponent(image)}" data-image-fallbacks="${encodeURIComponent(JSON.stringify(images.slice(1)))}"><div class="bike-avatar-zoom"><img src="${safeImage}" alt="${alt} phóng to"></div></div>`;
   }
   return `<div class="bike-avatar placeholder" tabindex="0"><span>${bike.code}</span><div class="bike-avatar-zoom placeholder"><span>${bike.code}<small>Chưa có ảnh</small></span></div></div>`;
 }
@@ -2242,17 +2242,29 @@ function externalImagePreviewUrl(value) {
   const normalized = normalizeExternalImageUrl(value);
   if (!normalized) return "";
   const driveId = googleDriveImageId(normalized);
-  return driveId
-    ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w1600`
-    : normalized;
+  if (!driveId) return normalized;
+  const preview = new URL("https://drive.google.com/thumbnail");
+  preview.search = new URLSearchParams({ id: driveId, sz: "w1600" });
+  const key = new URL(normalized).searchParams.get("resourcekey");
+  if (key) preview.searchParams.set("resourcekey", key);
+  return preview.href;
+}
+
+function bikeDriveFolderUrl(value) {
+  const link = normalizeExternalImageUrl(value);
+  if (!link) return "";
+  const url = new URL(link);
+  return url.origin === "https://drive.google.com" && /^\/drive\/(?:u\/\d+\/)?folders\/[\w-]{10,200}\/?$/.test(url.pathname)
+    ? url.href : "";
+}
+
+function bikeFolderImageLinks(bike) {
+  if (!bikeDriveFolderUrl(bike?.imageFolderUrl) || !Array.isArray(bike.imageFolderImages)) return [];
+  return bike.imageFolderImages.map(normalizeExternalImageUrl).filter(googleDriveImageId).slice(0, 4);
 }
 
 function bikeDisplayImages(bike) {
-  const storedLinks = Array.isArray(bike?.imageLinks) ? bike.imageLinks : [];
-  const legacyLink = bike?.imageLink ? [bike.imageLink] : [];
-  const linkedImages = [...new Set([...storedLinks, ...legacyLink]
-    .map(externalImagePreviewUrl)
-    .filter(Boolean))].slice(0, 4);
+  const linkedImages = [...bikeFolderImageLinks(bike), ...bikeSourceImageLinks(bike)].map(externalImagePreviewUrl);
   const uploadedImages = Array.isArray(bike?.images) ? bike.images.filter(Boolean) : [];
   return [...new Set([...linkedImages, ...uploadedImages].filter(Boolean))];
 }
@@ -3272,9 +3284,9 @@ function motorbikePhotoCode(bike) {
   const images = allImages.slice(0, 5);
   const image = images[0] || "";
   const photo = image
-    ? `<div class="bike-photo-hover main" tabindex="0"><img src="${escapeHtmlAttribute(image)}" alt="${bike.name}" data-image-original="${encodeURIComponent(image)}" data-image-fallbacks="${encodeURIComponent(JSON.stringify(images.slice(1)))}" onerror="handleManagedImageError(this)"><div class="bike-photo-zoom"><img src="${escapeHtmlAttribute(image)}" alt="${bike.name} ph\u00f3ng to"></div></div>`
+    ? `<div class="bike-photo-hover main" tabindex="0"><img src="${escapeHtmlAttribute(image)}" alt="${escapeHtmlAttribute(bike.name)}" data-image-original="${encodeURIComponent(image)}" data-image-fallbacks="${encodeURIComponent(JSON.stringify(allImages.slice(1)))}"><div class="bike-photo-zoom"><img src="${escapeHtmlAttribute(image)}" alt="${escapeHtmlAttribute(bike.name)} ph\u00f3ng to"></div></div>`
     : `<div class="bike-photo-empty">XE</div>`;
-  const thumbs = images.slice(1).map((src, index) => `<div class="bike-photo-hover thumb" tabindex="0"><img src="${escapeHtmlAttribute(src)}" alt="${bike.name} hình ${index + 2}" data-image-original="${encodeURIComponent(src)}" data-image-fallbacks="%5B%5D" onerror="handleManagedImageError(this)"><div class="bike-photo-zoom"><img src="${escapeHtmlAttribute(src)}" alt="${bike.name} hình ${index + 2} phóng to"></div></div>`).join("");
+  const thumbs = images.slice(1).map((src, index) => `<div class="bike-photo-hover thumb" tabindex="0"><img src="${escapeHtmlAttribute(src)}" alt="${escapeHtmlAttribute(bike.name)} hình ${index + 2}" data-image-original="${encodeURIComponent(src)}" data-image-fallbacks="%5B%5D"><div class="bike-photo-zoom"><img src="${escapeHtmlAttribute(src)}" alt="${escapeHtmlAttribute(bike.name)} hình ${index + 2} phóng to"></div></div>`).join("");
   const more = allImages.length > 5 ? `<em>+${allImages.length - 5}</em>` : "";
   return `<div class="bike-photo-code"><div class="bike-photo-stack">${photo}<div class="bike-photo-strip">${thumbs}${more}</div></div><span>${String(bike.code || "").replace(/^[^0-9]*/, "") || bike.code}</span></div>`;
 }
@@ -5321,11 +5333,21 @@ function bikeForm(id) {
     ${field("maintenanceIntervalKm", "Nhắc bảo trì mỗi bao nhiêu km", b.maintenanceIntervalKm || selectedType?.maintenanceIntervalKm || 3000, false, "number")}
     ${field("lastMaintenance", "Bảo trì gần nhất", b.lastMaintenance || todayISO(), false, "date")}${field("nextMaintenance", "Bảo trì tiếp theo", b.nextMaintenance || todayISO(30), false, "date")}
     <div class="field full bike-image-link-field">
+      <label for="bike-drive-folder">Thư mục ảnh Google Drive</label>
+      <div class="bike-drive-folder-controls">
+        <input id="bike-drive-folder" name="imageFolderUrl" type="url" value="${escapeHtmlAttribute(bikeDriveFolderUrl(b.imageFolderUrl))}" placeholder="https://drive.google.com/drive/folders/...">
+        <button type="button" class="secondary" data-bike-drive-refresh>Lấy ảnh</button>
+      </div>
+      <span class="hint">Chia sẻ thư mục ở chế độ “Bất kỳ ai có đường liên kết”. Hiển thị 4 ảnh đầu theo tên tệp; ảnh đầu làm ảnh đại diện.</span>
+      <span class="hint" data-bike-drive-status role="status"></span>
+      <div class="bike-drive-folder-preview" data-bike-drive-preview>${bikeDrivePreview(bikeFolderImageLinks(b))}</div>
+    </div>
+    <div class="field full bike-image-link-field">
       <label>4 link ảnh Google Drive hoặc link ảnh trực tiếp</label>
       <div class="bike-image-link-grid">
         ${Array.from({ length: 4 }, (_, index) => `<label class="bike-image-link-item"><span>Ảnh ${index + 1}${index === 0 ? " · Ảnh đại diện" : ""}</span><input name="imageLink${index + 1}" type="url" value="${escapeHtmlAttribute(imageLinks[index] || "")}" placeholder="https://drive.google.com/file/d/.../view"></label>`).join("")}
       </div>
-      <span class="hint">Google Drive: đặt quyền “Bất kỳ ai có đường liên kết” cho từng tệp. Bốn ảnh này sẽ hiển thị trước ở danh sách xe; ảnh tải lên được dùng làm dự phòng.</span>
+      <span class="hint">Link ảnh riêng và ảnh tải lên vẫn được giữ để dùng khi không có ảnh thư mục.</span>
     </div>
     <div class="field full">
       <label>Hình ảnh xe và giấy tờ (tối đa ${BIKE_IMAGE_LIMIT} hình, hình đầu tiên là ảnh đại diện)</label>
@@ -5336,6 +5358,59 @@ function bikeForm(id) {
     </div>
     <div class="field full"><label>Ghi chú</label><textarea name="notes">${b.notes || ""}</textarea></div>
   </div>`;
+}
+
+function bikeDrivePreview(links) {
+  return links.map((link, index) => {
+    const src = externalImagePreviewUrl(link);
+    return `<div class="image-thumb"><img src="${escapeHtmlAttribute(src)}" data-image-original="${encodeURIComponent(src)}" alt="Ảnh thư mục ${index + 1}"><strong class="image-error-label">Không tải được ảnh</strong></div>`;
+  }).join("");
+}
+
+const bikeDriveRequests = new WeakMap();
+
+function requestBikeDriveImages(form, url, refresh = false) {
+  const previous = bikeDriveRequests.get(form);
+  if (previous?.url === url && (!refresh || !previous.done)) return previous.promise;
+  const request = { url, done: false };
+  request.promise = apiRequest("/bike-drive-folder", { method: "POST", body: JSON.stringify({ url }) })
+    .then(({ images }) => bikeFolderImageLinks({ imageFolderUrl: url, imageFolderImages: images }))
+    .then((images) => {
+      if (!images.length) throw new Error("Không tìm thấy ảnh xem được. Hãy kiểm tra thư mục có tệp ảnh được chia sẻ trực tiếp.");
+      request.done = true;
+      return images;
+    })
+    .catch((error) => {
+      if (bikeDriveRequests.get(form) === request) bikeDriveRequests.delete(form);
+      throw error;
+    });
+  bikeDriveRequests.set(form, request);
+  return request.promise;
+}
+
+async function previewBikeDriveFolder(event) {
+  const button = event.currentTarget;
+  const form = button.form;
+  const input = form.elements.imageFolderUrl;
+  const status = form.querySelector("[data-bike-drive-status]");
+  const preview = form.querySelector("[data-bike-drive-preview]");
+  const url = bikeDriveFolderUrl(input.value);
+  if (!url) {
+    status.textContent = "Hãy nhập link thư mục Google Drive hợp lệ.";
+    return;
+  }
+  button.disabled = true;
+  status.textContent = "Đang lấy ảnh...";
+  try {
+    const images = await requestBikeDriveImages(form, url, true);
+    if (bikeDriveFolderUrl(input.value) !== url) return;
+    preview.innerHTML = bikeDrivePreview(images);
+    status.textContent = `Đã tìm thấy ${images.length} ảnh để hiển thị.`;
+  } catch (error) {
+    if (bikeDriveFolderUrl(input.value) === url) status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function renderEditableBikeImages(images = []) {
@@ -5771,9 +5846,10 @@ function detailBikeModal(b) {
   const completedCost = tickets.filter((t) => t.status === "Hoàn thành").reduce((s, t) => s + ticketCost(t), 0);
   const pendingCost = costs - completedCost;
   const displayImages = bikeDisplayImages(b);
-  const imageSourceLinks = bikeSourceImageLinks(b);
+  const folderUrl = bikeDriveFolderUrl(b.imageFolderUrl);
+  const imageSourceLinks = [...new Set([...bikeFolderImageLinks(b), ...bikeSourceImageLinks(b)])];
   const imageGallery = displayImages.map((src, index) => `<div class="image-thumb bike-detail-image" tabindex="0">
-    <img src="${escapeHtmlAttribute(src)}" alt="Hình xe ${index + 1}" data-image-original="${encodeURIComponent(src)}" data-image-fallbacks="%5B%5D" onerror="handleManagedImageError(this)">
+    <img src="${escapeHtmlAttribute(src)}" alt="Hình xe ${index + 1}" data-image-original="${encodeURIComponent(src)}" data-image-fallbacks="%5B%5D">
     <div class="image-thumb-zoom"><img src="${escapeHtmlAttribute(src)}" alt="Hình xe ${index + 1} phóng to"></div>
     <strong class="image-error-label">Không tải được ảnh</strong>
   </div>`).join("");
@@ -5789,7 +5865,7 @@ function detailBikeModal(b) {
           <p><strong>Bảo trì:</strong> ${maintenanceKmHint(b)}<br><span class="hint">Lần gần nhất ${Number(b.lastMaintenanceKm || 0).toLocaleString("vi-VN")} km · Chu kỳ ${Number(b.maintenanceIntervalKm || 0).toLocaleString("vi-VN")} km</span></p>
         </div>
         <div class="card"><h3>Hình ảnh xe và giấy tờ</h3>
-          ${imageSourceLinks.length ? `<div class="bike-image-source-links">${imageSourceLinks.map((link, index) => `<a class="bike-image-source-link" href="${escapeHtmlAttribute(link)}" target="_blank" rel="noopener noreferrer">Mở ảnh gốc ${index + 1}</a>`).join("")}</div>` : ""}
+          ${folderUrl || imageSourceLinks.length ? `<div class="bike-image-source-links">${folderUrl ? `<a class="bike-image-source-link" href="${escapeHtmlAttribute(folderUrl)}" target="_blank" rel="noopener noreferrer">Mở thư mục ảnh</a>` : ""}${imageSourceLinks.map((link, index) => `<a class="bike-image-source-link" href="${escapeHtmlAttribute(link)}" target="_blank" rel="noopener noreferrer">Mở ảnh gốc ${index + 1}</a>`).join("")}</div>` : ""}
           <div class="image-grid">${imageGallery || `<span>Chưa có hình ảnh đính kèm.</span>`}</div>
         </div>
       </div>
@@ -6406,6 +6482,11 @@ function bindApp() {
     if (bike && odometer) odometer.value = Number(bike.odometer || 0);
   });
   document.getElementById("bike-image-preview")?.addEventListener("click", handleBikeImagePreviewClick);
+  document.querySelector("[data-bike-drive-refresh]")?.addEventListener("click", previewBikeDriveFolder);
+  document.getElementById("bike-drive-folder")?.addEventListener("input", (event) => {
+    event.target.form.querySelector("[data-bike-drive-status]").textContent = "";
+    event.target.form.querySelector("[data-bike-drive-preview]").replaceChildren();
+  });
   document.getElementById("recipe-image-preview")?.addEventListener("click", handleRecipeImagePreviewClick);
   document.querySelector("input[name='afterPhoto']")?.addEventListener("change", previewPhoto);
   document.querySelector("input[name='bikeImages']")?.addEventListener("change", previewBikeImages);
@@ -6854,6 +6935,33 @@ async function saveModal(event) {
     data.imageLinks = [...new Set(normalizedImageLinks)].slice(0, 4);
     data.imageLink = data.imageLinks[0] || "";
     for (let index = 1; index <= 4; index += 1) delete data[`imageLink${index}`];
+    const folderUrl = bikeDriveFolderUrl(data.imageFolderUrl);
+    if (String(data.imageFolderUrl || "").trim() && !folderUrl) {
+      showToast("Hãy nhập link thư mục Google Drive hợp lệ.");
+      return;
+    }
+    const bike = getDb().motorbikes.find((item) => item.id === id);
+    const existingImages = bikeFolderImageLinks(bike);
+    data.imageFolderUrl = folderUrl;
+    data.imageFolderImages = [];
+    if (folderUrl) {
+      const button = form.querySelector("[type='submit']");
+      if (button?.disabled) return;
+      if (button) button.disabled = true;
+      try {
+        const pending = bikeDriveRequests.get(form);
+        data.imageFolderImages = pending?.url === folderUrl
+          ? await pending.promise
+          : folderUrl === bikeDriveFolderUrl(bike?.imageFolderUrl) && existingImages.length
+            ? existingImages : await requestBikeDriveImages(form, folderUrl);
+        if (!form.isConnected || bikeDriveFolderUrl(form.elements.imageFolderUrl.value) !== folderUrl) return;
+      } catch (error) {
+        showToast(error.message);
+        return;
+      } finally {
+        if (button) button.disabled = false;
+      }
+    }
     data.images = state.bikeImageDraft?.images || await readBikeImages(form, id);
     data.images = await normalizeBikeImages(data.images);
     delete data.bikeImages;
@@ -8595,6 +8703,10 @@ async function previewApplicantPhoto(event) {
   const src = await fileToDataUrl(file);
   preview.innerHTML = `<img src="${src}" alt="Ảnh ứng viên">`;
 }
+
+document.addEventListener("error", (event) => {
+  if (event.target.matches?.("img[data-image-original]")) handleManagedImageError(event.target);
+}, true);
 
 window.addEventListener("error", (event) => {
   if (String(event.message).includes("Duplicate bike")) return;
