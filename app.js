@@ -80,6 +80,8 @@ const menu = [
   ["rooms", "Ph\u00f2ng", "booking_view"],
   ["comboCalculator", "Bảng tính gói dịch vụ", "booking_view"],
   ["marketingData", "Dữ liệu Marketing", "marketing_view"],
+  ["documentLibrary", "Quản trị cấu hình", "all"],
+  ["menuManager", "Quản lý menu", "admin_menu"],
   ["bookingReports", "Báo cáo đặt phòng", "reports"],
   ["motorbikes", "Xe m\u00e1y", "bike_view"],
   ["bikeTypes", "Lo\u1ea1i xe", "bike_view"],
@@ -120,11 +122,13 @@ const menuTree = [
   { key: "hr" },
   { key: "users" },
   { key: "accountVault" },
+  { key: "documentLibrary", children:[{key:"menuManager"}] },
   { key: "audit" },
   { key: "settings" }
 ];
 
 const menuMeta = {
+  documentLibrary: {icon:"▤", color:"teal", desc:"Thư viện tài liệu và thư mục được chia sẻ"},
   dashboard: { icon: "\u2302", color: "blue", desc: "T\u1ed5ng h\u1ee3p ho\u1ea1t \u0111\u1ed9ng v\u00e0 s\u1ed1 li\u1ec7u ch\u00ednh" },
   bookingTimeline: { icon: "\u25a6", color: "teal", desc: "Timeline \u0111\u1eb7t ph\u00f2ng t\u1ed5ng h\u1ee3p nhi\u1ec1u kh\u00e1ch s\u1ea1n" },
   hotels: { icon: "\u25a5", color: "blue", desc: "Danh s\u00e1ch kh\u00e1ch s\u1ea1n v\u00e0 s\u1ed1 ph\u00f2ng" },
@@ -336,6 +340,7 @@ function nextCode(prefix, rows = []) {
 function can(key) {
   if (!state.user) return false;
   if (state.user.role === "admin") return true;
+  if (key === "admin_menu") return false;
   if (key === "all") return true;
   const effective = Array.isArray(state.user.permissions) ? state.user.permissions : permissions[state.user.role] || [];
   if (key === "account_vault_view" && effective.includes("account_vault_manage")) return true;
@@ -1256,12 +1261,15 @@ function render() {
   const root = document.getElementById("app");
   root.className = "";
   if (!state.user) {
+    customMenuOwner=null;
+    customMenus=[];
     root.innerHTML = loginView();
     bindLogin();
     return;
   }
   const visibleMenu = menu.filter((item) => can(item[2]));
-  if (!visibleMenu.some(([key]) => key === state.view)) state.view = "dashboard";
+  loadMenuNavigation();
+  if (!visibleMenu.some(([key]) => key === state.view) && !customMenuFor(state.view)) state.view = "dashboard";
   root.innerHTML = `
     <div class="app-shell">
       <aside class="sidebar ${state.mobileNav ? "open" : ""}">
@@ -1284,7 +1292,7 @@ function render() {
           <div class="topbar-actions">
             <button class="ghost mobile-menu" data-action="toggle-nav">Menu</button>
             <div>
-              <strong>${menu.find(([key]) => key === state.view)?.[1] || "Tổng quan"}</strong>
+              <strong>${menuLabel(state.view)}</strong>
               <div class="hint">${formatDateTime(new Date())} - Asia/Ho_Chi_Minh</div>
             </div>
           </div>
@@ -1325,8 +1333,36 @@ function menuItem(key) {
   return menu.find(([itemKey]) => itemKey === key);
 }
 
+let customMenus=[], customMenuOwner=null;
+function customMenuFor(key){return customMenus.find(r=>"lib-"+r.id===key);}
+async function loadMenuNavigation(){
+  const owner=state.user;
+  if(customMenuOwner===owner)return;
+  if(customMenuOwner && customMenuOwner.id!==owner.id)customMenus=[];
+  customMenuOwner=owner;
+  try{
+    const data=await libraryOperation();
+    if(state.user!==owner || customMenuOwner!==owner)return;
+    const next=data.rows.filter(r=>r.menu && !r.menu.hidden && !r.parentHidden)
+      .sort((a,b)=>a.menu.order-b.menu.order || a.name.localeCompare(b.name,"vi"));
+    const changed=JSON.stringify(next)!==JSON.stringify(customMenus);
+    customMenus=next;
+    if(changed)render();
+  }catch{if(customMenuOwner===owner)customMenuOwner=null;}
+}
+function navigationTree(){
+  const tree=menuTree.map(r=>({...r,children:[...(r.children||[])]}));
+  for(const r of customMenus.filter(r=>!r.menu.group))tree.push({key:"lib-"+r.id,children:[]});
+  for(const r of customMenus.filter(r=>r.menu.group)){
+    const parent=tree.find(p=>p.key===r.menu.group || p.key==="lib-"+r.menu.group);
+    if(parent && can(menuPermission(parent.key)))parent.children.push({key:"lib-"+r.id});
+    else tree.push({key:"lib-"+r.id,children:[]});
+  }
+  return tree;
+}
+
 function menuLabel(key) {
-  return menuItem(key)?.[1] || key;
+  return menuItem(key)?.[1] || escapeHtmlAttribute(customMenuFor(key)?.name || key);
 }
 
 function menuPermission(key) {
@@ -1334,7 +1370,7 @@ function menuPermission(key) {
 }
 
 function renderNav() {
-  return menuTree.map((item) => renderNavItem(item)).join("");
+  return navigationTree().map((item) => renderNavItem(item)).join("");
 }
 
 function renderNavItem(item) {
@@ -1558,6 +1594,8 @@ function handlePasswordReset(data) {
 }
 
 function viewContent() {
+  const custom=customMenuFor(state.view);
+  if(custom)return '<coco-document-library library="'+escapeHtmlAttribute(custom.id)+'"></coco-document-library>';
   const views = {
     dashboard: dashboardView,
     bookingTimeline: bookingTimelineView,
@@ -1565,6 +1603,8 @@ function viewContent() {
     rooms: roomsView,
     comboCalculator: comboCalculatorView,
     marketingData: marketingDataView,
+    documentLibrary: () => "<coco-document-library></coco-document-library>",
+    menuManager: () => "<coco-menu-manager></coco-menu-manager>",
     bookingReports: bookingReportsView,
     motorbikes: motorbikesView,
     bikeTypes: bikeTypesView,
@@ -2014,7 +2054,7 @@ function alertIcon(title) {
 }
 
 function menuHubView() {
-  const items = menuTree
+  const items = navigationTree()
     .map((item) => {
       const children = (item.children || []).filter((child) => can(menuPermission(child.key)));
       if (!can(menuPermission(item.key)) && !children.length) return "";

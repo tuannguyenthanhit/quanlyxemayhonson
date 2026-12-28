@@ -1,0 +1,34 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const lib = require("./library-model");
+test("menu edits preserve the library, enforce admin access and independent child permissions",()=>{
+  const a={id:"a",role:"admin",active:true}, u={id:"u",role:"staff",active:true}, users=[a,u],rows=[];
+  const save=(user,id,overrides={})=>lib.change(rows,user,users,{action:"menu",name:id,order:10,...overrides},id);
+  rows.push(save(a,"main",{acl:{u:2}}));
+  rows.push(save(a,"child",{group:"main"}));
+  rows.push(lib.change(rows,a,users,{action:"folder",parent:"main",name:"PDF"},"files"));
+  assert.throws(()=>save(u,"new"),{status:403});
+  assert.throws(()=>save(a,"new",{id:"main",group:"child"}));
+  assert.deepEqual(lib.listing(rows,u,users).rows.map(r=>r.id),["main","files"]);
+  rows[0]=save(a,"unused",{id:"main",name:"Văn bản",order:1,hidden:true,acl:{u:1}});
+  assert.equal(rows[0].id,"main");
+  assert.equal(lib.access(rows,"files",u),1);
+  assert.equal(lib.listing(rows,a,users).rows.find(r=>r.id==="child").parentHidden,true);
+});
+test("folder access is inherited, sibling files stay private", () => {
+  const a={id:"a",role:"admin",active:true}, u={id:"u",role:"staff",active:true}, users=[a,u];
+  const rows=[];
+  const add=(user,parent,name,action="folder",extra={})=>lib.change(rows,user,users,{action,parent,name,...extra},String(rows.length+1));
+  rows.push(add(a,"root","Văn bản"),{id:"private",parent:"root",name:"Riêng",kind:"folder"});
+  rows[0]=lib.change(rows,a,users,{action:"acl",parent:"1",acl:{u:1}},"unused");
+  rows.push(add(a,"1","Quy trình"));
+  assert.deepEqual(lib.listing(rows,u,users).rows.map(r=>r.name),["Văn bản","Quy trình"]);
+  assert.throws(()=>add(u,"3","test"),{status:403});
+  rows[0].acl.u=2;
+  assert.equal(add(u,"3","file.pdf","file",{data:"JVBERi0x"}).kind,"file");
+  assert.throws(()=>add(u,"private","test"),{status:403});
+  assert.throws(()=>add(u,"1","test","acl"),{status:403});
+  assert.throws(()=>add(a,"1","bad.pdf","file",{data:"YWJj"}));
+  assert.throws(()=>add(a,"1","bad","drive",{url:"https://example.com/file/d/test"}));
+  assert.equal(add(a,"1","Drive","drive",{url:"https://drive.google.com/file/d/test/view?resourcekey=key"}).url,"https://drive.google.com/file/d/test/preview?resourcekey=key");
+});

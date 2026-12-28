@@ -389,7 +389,7 @@ function securityHeaders(req) {
   const forwardedProto = String(req?.headers?.["x-forwarded-proto"] || "").split(",")[0].trim();
   const isHttps = forwardedProto === "https" || process.env.NODE_ENV === "production";
   return {
-    "Content-Security-Policy": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-src https:; form-action 'self'; upgrade-insecure-requests",
+    "Content-Security-Policy": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: https:; form-action 'self'; upgrade-insecure-requests",
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Permissions-Policy": "camera=(self), microphone=(), geolocation=(), payment=(), usb=()",
@@ -916,6 +916,45 @@ async function listDriveFolderImages({ id, resourceKey }) {
 }
 
 async function handleApi(req, res, urlPath) {
+  if (urlPath === "/api/library" || urlPath.startsWith("/api/library/")) {
+    let conn;
+    try {
+      if (!pool) { sendJson(res, 503, {message:"Thư viện máy chủ cần MySQL."}); return true; }
+      const session = await currentSession(req);
+      const users = session ? (await readDb()).users || [] : [];
+      const user = users.find(u => u.active && u.id === session?.userId);
+      if (!user) { sendJson(res,401,{message:"Vui lòng đăng nhập lại."}); return true; }
+      const write = req.method === "POST" && urlPath === "/api/library";
+      if (!write && req.method !== "GET") { sendJson(res,405,{}); return true; }
+      if (write && !verifyAccountVaultOrigin(req)) { sendJson(res,403,{}); return true; }
+      const body = write ? await readBody(req, 4250000) : null;
+      const model = require("./library-model");
+      await pool.query("CREATE TABLE IF NOT EXISTS app_library (id VARCHAR(64) PRIMARY KEY, metadata JSON NOT NULL, content MEDIUMBLOB NULL) ENGINE=InnoDB");
+      conn = await pool.getConnection();
+      if (write) await conn.beginTransaction();
+      const [records] = await conn.query("SELECT metadata FROM app_library" + (write ? " FOR UPDATE" : ""));
+      const rows = records.map(r => typeof r.metadata === "string" ? JSON.parse(r.metadata) : r.metadata);
+      if (write) {
+        const row = model.change(rows,user,users,body,crypto.randomUUID());
+        if (body.action === "acl" || (body.action === "menu" && body.id)) await conn.query("UPDATE app_library SET metadata=? WHERE id=?", [JSON.stringify(row),row.id]);
+        else await conn.query("INSERT INTO app_library(id,metadata,content) VALUES(?,?,?)",[row.id,JSON.stringify(row), row.kind === "file" ? Buffer.from(body.data,"base64") : null]);
+        await conn.commit();
+        sendJson(res,200,{id:row.id});
+      } else if (urlPath === "/api/library") sendJson(res,200,model.listing(rows,user,users));
+      else {
+        const row = rows.find(r => r.id === urlPath.slice("/api/library/".length) && r.kind === "file");
+        if (!row || !model.access(rows.filter(r => r.kind === "folder"),row.parent,user)) { sendJson(res,404,{}); return true; }
+        const [[file]] = await conn.query("SELECT content FROM app_library WHERE id=?",[row.id]);
+        const pdf = /\.pdf$/i.test(row.name);
+        res.writeHead(200,{"Content-Type":pdf?"application/pdf":"application/octet-stream","Content-Disposition":(pdf?"inline":"attachment")+"; filename*=UTF-8''"+encodeURIComponent(row.name),"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"SAMEORIGIN","Content-Security-Policy":"frame-ancestors 'self'","Cross-Origin-Resource-Policy":"same-origin"});
+        res.end(file.content);
+      }
+    } catch (e) {
+      if (conn) await conn.rollback().catch(()=>{});
+      sendJson(res,e.status || e.statusCode || 500,{message:e.status ? e.message : "Không thể truy cập thư viện tài liệu."});
+    } finally { conn?.release(); }
+    return true;
+  }
   if (urlPath === "/api/bike-drive-folder" && req.method === "POST") {
     try {
       if (!verifyAccountVaultOrigin(req)) {
