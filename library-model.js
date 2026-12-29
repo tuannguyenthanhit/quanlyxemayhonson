@@ -58,8 +58,11 @@ const documentLibrary = (() => {
     }
     const name = String(body.name || "").trim();
     if (!name || name.length > 180) fail("Tên phải từ 1 đến 180 ký tự.");
-    if (rows.some(r => r.parent === parent && r.name.toLocaleLowerCase("vi") === name.toLocaleLowerCase("vi"))) fail("Tên đã tồn tại trong thư mục.",409);
+    const attachedTo=body.attachedTo || "";
+    if(attachedTo && (body.action!=="file" || !rows.some(r=>r.id===attachedTo && r.parent===parent && !r.attachedTo && ["file","drive"].includes(r.kind)))) fail("Không tìm thấy tài liệu để đính kèm.",404);
+    if (rows.some(r => r.parent === parent && (r.attachedTo || "")===attachedTo && r.name.toLocaleLowerCase("vi") === name.toLocaleLowerCase("vi"))) fail("Tên đã tồn tại.",409);
     const row = {id,parent,name,kind:body.action, updated:new Date().toISOString(), author:user.name};
+    if(attachedTo) row.attachedTo=attachedTo;
     if (row.kind === "folder") return {...row,acl:{}};
     if (row.kind === "drive") return {...row,url:driveLink(body.url)};
     if (row.kind !== "file" || !/\.(pdf|png|jpe?g|docx|xlsx)$/i.test(name)) fail("Chỉ nhận PDF, PNG, JPG, DOCX hoặc XLSX.");

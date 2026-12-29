@@ -1,6 +1,14 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const lib = require("./library-model");
+test("multiple attachments stay with their original Drive document",()=>{
+  const admin={role:"admin"},rows=[{id:"drive",name:"An toàn thực phẩm",parent:"root",kind:"drive"}];
+  const add=(name,id,user=admin)=>lib.change(rows,user,[],{parent:"root",action:"file",attachedTo:"drive",name,data:"JVBERi0x"},id);
+  rows.push(add("A.pdf","1"),add("B.pdf","2"));
+  assert.deepEqual(rows.slice(1).map(r=>r.attachedTo),["drive","drive"]);
+  assert.throws(()=>add("A.pdf","3"),{status:409});
+  assert.throws(()=>add("C.pdf","4",{role:"staff",id:"s"}),{status:403});
+});
 test("menu edits preserve the library, enforce admin access and independent child permissions",()=>{
   const a={id:"a",role:"admin",active:true}, u={id:"u",role:"staff",active:true}, users=[a,u],rows=[];
   const save=(user,id,overrides={})=>lib.change(rows,user,users,{action:"menu",name:id,order:10,...overrides},id);
