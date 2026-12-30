@@ -29,7 +29,7 @@ customElements.define("coco-menu-manager",class extends HTMLElement{
     const hasChildren=this.rows.some(p=>p.menu.group===row?.id);
     this.querySelector(".lib-form").innerHTML='<form><h3>'+(row?"Chỉnh sửa menu":"Thêm menu thư viện")+'</h3><label>Tên menu<input required name="name" maxlength="80" value="'+h(row?.name)+'"></label><label>Vị trí<select name="group"><option value="">Menu chính</option>'+
       (hasChildren?'':parents.map(([id,name])=>'<option value="'+h(id)+'" '+(row?.menu.group===id?'selected':'')+'>Menu con của '+h(name)+'</option>').join(""))+'</select></label><label>Thứ tự trong các menu tự tạo (số nhỏ đứng trước)<input name="order" type="number" min="0" max="9999" required value="'+(row?.menu.order??10)+'"></label><label class="menu-toggle"><input type="checkbox" name="hidden" '+(row?.menu.hidden?'checked':'')+'>Ẩn khỏi thanh menu</label><h3>Quyền truy cập thư viện</h3>'+
-      (this.users.map(u=>'<label>'+h(u.name)+'<select data-user="'+h(u.id)+'">'+["Không cấp quyền","Được xem","Được xem và thêm"].map((s,i)=>'<option value="'+i+'" '+((row?.acl?.[u.id]||0)===i?'selected':'')+'>'+s+'</option>').join("")+'</select></label>').join("")||'<p>Chưa có nhân viên đang hoạt động.</p>')+
+      (this.users.map(u=>'<label>'+h(u.name)+'<select data-user="'+h(u.id)+'">'+["Không cấp quyền","Được xem","Được xem và thêm","Xem, thêm và xóa"].map((s,i)=>'<option value="'+i+'" '+((row?.acl?.[u.id]||0)===i?'selected':'')+'>'+s+'</option>').join("")+'</select></label>').join("")||'<p>Chưa có nhân viên đang hoạt động.</p>')+
       '<div class="lib-actions"><button type="button" data-cancel>Hủy</button><button class="primary" type="submit">Lưu menu</button></div></form>';
     this.editId=row?.id;
     this.querySelector("input").focus();

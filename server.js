@@ -936,7 +936,8 @@ async function handleApi(req, res, urlPath) {
       const rows = records.map(r => typeof r.metadata === "string" ? JSON.parse(r.metadata) : r.metadata);
       if (write) {
         const row = model.change(rows,user,users,body,crypto.randomUUID());
-        if (body.action === "acl" || (body.action === "menu" && body.id)) await conn.query("UPDATE app_library SET metadata=? WHERE id=?", [JSON.stringify(row),row.id]);
+        if(body.action==="delete") await conn.query("DELETE FROM app_library WHERE id=?",[row.id]);
+        else if (body.action === "acl" || (body.action === "menu" && body.id)) await conn.query("UPDATE app_library SET metadata=? WHERE id=?", [JSON.stringify(row),row.id]);
         else await conn.query("INSERT INTO app_library(id,metadata,content) VALUES(?,?,?)",[row.id,JSON.stringify(row), row.kind === "file" ? Buffer.from(body.data,"base64") : null]);
         await conn.commit();
         sendJson(res,200,{id:row.id});

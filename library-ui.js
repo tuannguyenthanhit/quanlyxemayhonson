@@ -24,8 +24,8 @@
           if (action==="list") result=list;
           else if (action==="save") {
             const row=documentLibrary.change(req.result,user,users,body,crypto.randomUUID());
-            rows.put(row);
-            if (row.kind==="file") files.put(body.data,row.id);
+            if(body.action==="delete"){rows.delete(row.id);files.delete(row.id);}else rows.put(row);
+            if (body.action==="file") files.put(body.data,row.id);
             result={id:row.id};
           } else {
             if (!list.rows.some(r=>r.id===body && r.kind==="file")) throw Error("Không có quyền đọc tệp.");
@@ -76,7 +76,7 @@
     }
     draw(){
       this.release();
-      const f=this.data.rows.find(r=>r.id===this.folder), editable=f?f.level===2:this.data.admin;
+      const f=this.data.rows.find(r=>r.id===this.folder), editable=f?f.level>=2:this.data.admin;
       this.innerHTML='<header class="lib-head"><div><small>Quản trị cấu hình</small><h2>Thư viện tài liệu</h2></div><div class="lib-actions">'+(editable?'<button data-mode="folder">+ Thư mục con</button><button data-mode="drive">Gắn link Drive</button><button class="primary" data-mode="file">Tải tệp lên</button>':'')+(f && this.data.admin?'<button data-mode="acl">Phân quyền</button>':'')+'</div></header><div class="lib-form"></div><div class="lib-layout"><aside><h3>Thư mục</h3><button data-folder="root" class="lib-node">Thư viện tài liệu</button>'+this.tree("root")+'</aside><section><h3>'+esc(f?.name || "Thư viện tài liệu")+'</h3><input name="search" aria-label="Tìm tài liệu" placeholder="Tìm tài liệu..." value="'+esc(this.query)+'"><select name="filter" aria-label="Loại tài liệu"><option value="">Tất cả loại</option><option value="pdf">PDF</option><option value="drive">Google Drive</option><option value="file">Tệp tải lên</option></select><div class="lib-list"></div></section><section class="lib-preview"><p>Chọn tài liệu để xem.</p></section></div>';
       if(this.base!=="root"){
         const base=this.data.rows.find(r=>r.id===this.base);
@@ -107,25 +107,39 @@
       const owner=row.attachedTo?this.data.rows.find(r=>r.id===row.attachedTo):row;
       if(!owner)return;
       const files=this.data.rows.filter(r=>r.attachedTo===owner.id);
-      panel.insertAdjacentHTML("afterbegin",'<div><strong>'+esc(owner.name)+'</strong><p>Tệp đính kèm ('+files.length+')</p><div class="lib-actions">'+(owner.level===2?'<button data-mode="attach" data-owner="'+esc(owner.id)+'">+ Thêm tệp đính kèm</button>':'')+(row.attachedTo?'<button data-doc="'+esc(owner.id)+'">Xem tài liệu chính</button>':'')+'</div>'+files.map(r=>'<button class="lib-row '+(r.id===row.id?'chosen':'')+'" data-doc="'+esc(r.id)+'">'+esc(r.name)+'</button>').join("")+'</div>');
+      if(row.level>=3)panel.insertAdjacentHTML("beforeend",'<button class="danger" data-remove="'+esc(row.id)+'">Xóa khỏi thư viện</button>');
+      if(owner.level>=2)panel.insertAdjacentHTML("beforeend",'<button data-mode="links" data-owner="'+esc(owner.id)+'">Gắn nhiều link Drive</button>');
+      panel.insertAdjacentHTML("afterbegin",'<div><strong>'+esc(owner.name)+'</strong><p>Tệp đính kèm ('+files.length+')</p><div class="lib-actions">'+(owner.level>=2?'<button data-mode="attach" data-owner="'+esc(owner.id)+'">+ Thêm tệp đính kèm</button>':'')+(row.attachedTo?'<button data-doc="'+esc(owner.id)+'">Xem tài liệu chính</button>':'')+'</div>'+files.map(r=>'<button class="lib-row '+(r.id===row.id?'chosen':'')+'" data-doc="'+esc(r.id)+'">'+esc(r.name)+'</button>').join("")+'</div>');
     }
     async clickItem(e){
       const b=e.target.closest("button"); if(!b || b.type==="submit" && b.closest("form") && !b.dataset.cancel)return;
+      if(b.dataset.remove){
+        const r=this.data.rows.find(x=>x.id===b.dataset.remove);
+        if(r && confirm("Xóa "+r.name+" khỏi thư viện?")){
+          await libraryOperation({action:"delete",parent:r.parent,id:r.id});
+          this.selected=r.attachedTo||"";await this.load();showToast("Đã xóa khỏi thư viện.");
+        }
+        return;
+      }
       if(b.dataset.folder){this.folder=b.dataset.folder;this.selected="";this.query="";this.type="";this.draw();}
       if(b.dataset.doc){this.selected=b.dataset.doc;this.drawList();await this.preview();}
       const box=this.querySelector(".lib-form");
       if(b.hasAttribute("data-cancel"))box.replaceChildren();
       const mode=b.dataset.mode; if(!mode)return;
       const f=this.data.rows.find(r=>r.id===this.folder);
-      const fields=mode==="acl" ? '<p>Quyền cấp ở thư mục cha vẫn có hiệu lực trong thư mục con.</p>'+this.data.users.map(u=>'<label>'+esc(u.name)+'<select data-employee="'+esc(u.id)+'">'+["Không cấp thêm","Được xem","Được xem và thêm"].map((v,i)=>'<option value="'+i+'" '+(i===(f.acl?.[u.id]||0)?"selected":"")+'>'+v+'</option>').join("")+'</select></label>').join("") :
+      const fields=mode==="acl" ? '<p>Quyền cấp ở thư mục cha vẫn có hiệu lực trong thư mục con.</p>'+this.data.users.map(u=>'<label>'+esc(u.name)+'<select data-employee="'+esc(u.id)+'">'+["Không cấp thêm","Được xem","Được xem và thêm","Xem, thêm và xóa"].map((v,i)=>'<option value="'+i+'" '+(i===(f.acl?.[u.id]||0)?"selected":"")+'>'+v+'</option>').join("")+'</select></label>').join("") :
         mode==="file"||mode==="attach"?'<label>Chọn tệp (tối đa 3 MB mỗi tệp)<input type="file" name="file" multiple accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx" required></label>':
         '<label>'+ (mode==="folder"?"Tên thư mục":"Tên tài liệu")+'<input name="name" maxlength="180" required></label>'+(mode==="drive"?'<label>Link chia sẻ tệp Google Drive<input type="url" name="url" required></label><small>Người xem cũng cần có quyền mở tệp trên Drive.</small>':'');
       box.innerHTML='<form data-kind="'+mode+'"><h3>'+esc(b.textContent.replace(/^\+ /,""))+' · '+esc(f?.name||"Thư viện tài liệu")+'</h3>'+fields+'<div class="lib-actions"><button type="button" data-cancel>Hủy</button><button type="submit" class="primary">Lưu</button></div></form>';
+      if(mode==="links"){
+        box.innerHTML='<form data-kind="links"><label>Mỗi dòng: Tên hồ sơ | Link Google Drive<textarea name="links" rows="5" required></textarea></label><button type="submit">Lưu liên kết</button></form>';
+        box.querySelector("form").dataset.owner=b.dataset.owner;
+      }
       if(mode==="attach"){
         box.querySelector("form").dataset.owner=b.dataset.owner;
         box.querySelector("h3").textContent="Thêm tệp đính kèm · "+this.data.rows.find(r=>r.id===b.dataset.owner).name;
       }
-      box.querySelector("input,select")?.focus();
+      box.querySelector("input,select,textarea")?.focus();
     }
     async save(form){
       const button=form.querySelector("[type=submit]"); if(button.disabled)return;
@@ -134,6 +148,16 @@
         const action=form.dataset.kind, fields=new FormData(form);
         const body={action,parent:this.folder,name:fields.get("name"),url:fields.get("url")};
         if(action==="acl")body.acl=Object.fromEntries([...form.querySelectorAll("[data-employee]")].map(s=>[s.dataset.employee,Number(s.value)]));
+        if(action==="links"){
+          const owner=this.data.rows.find(r=>r.id===form.dataset.owner), errors=[];
+          for(const line of fields.get("links").split(/\r?\n/).filter(s=>s.trim())){
+            const [name,url]=line.split("|").map(s=>s.trim());
+            try{await libraryOperation({action:"drive",parent:owner.parent,attachedTo:owner.id,name,url});}catch(e){errors.push(line+": "+e.message);}
+          }
+          this.selected=owner.id;await this.load();
+          if(errors.length)this.querySelector(".lib-form").textContent=errors.join("; ");
+          else showToast("Đã gắn các liên kết.");return;
+        }
         if(action==="file" || action==="attach"){
           const owner=this.data.rows.find(r=>r.id===form.dataset.owner);
           const files=fields.getAll("file"), errors=[];

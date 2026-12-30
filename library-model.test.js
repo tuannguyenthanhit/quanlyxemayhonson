@@ -1,6 +1,15 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const lib = require("./library-model");
+test("delete requires inherited delete permission and cannot orphan attachments",()=>{
+  const user={id:"u",role:"staff"},folder={id:"f",parent:"root",kind:"folder",acl:{u:2}};
+  const rows=[folder,{id:"d",parent:"f",kind:"drive"},{id:"a",parent:"f",kind:"drive",attachedTo:"d"}];
+  const remove=id=>lib.change(rows,user,[],{action:"delete",parent:"f",id},"unused");
+  assert.throws(()=>remove("a"),{status:403});
+  folder.acl.u=3;
+  assert.throws(()=>remove("d"),{status:409});
+  assert.equal(remove("a").id,"a");
+});
 test("multiple attachments stay with their original Drive document",()=>{
   const admin={role:"admin"},rows=[{id:"drive",name:"An toàn thực phẩm",parent:"root",kind:"drive"}];
   const add=(name,id,user=admin)=>lib.change(rows,user,[],{parent:"root",action:"file",attachedTo:"drive",name,data:"JVBERi0x"},id);
